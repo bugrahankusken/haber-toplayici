@@ -1,10 +1,22 @@
 name: Haftalik haber toplama
 on:
   schedule:
-    - cron: "0 12 * * 0"
-  workflow_dispatch: {}
+    # Pazar TR 09:00 (asıl koşu) ve TR 14:00 (güvenlik koşusu; veri zaten doğruysa hiçbir şey yapmaz)
+    - cron: "0 6 * * 0"
+    - cron: "0 11 * * 0"
+  workflow_dispatch:
+    inputs:
+      bitis:
+        description: "Hafta bitişi (YYYY-MM-DD, Pazar). Boşsa otomatik."
+        required: false
+        default: ""
+      zorla:
+        description: "Veri güncel olsa bile yeniden topla"
+        type: boolean
+        default: false
 permissions:
   contents: write
+  issues: write
 concurrency:
   group: haber
   cancel-in-progress: false
@@ -17,17 +29,37 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -r requirements.txt
-      - run: python haber_topla.py
+      - name: Topla
+        env:
+          BITIS: ${{ github.event.inputs.bitis }}
+          ZORLA: ${{ github.event.inputs.zorla }}
+        run: |
+          ARGS=""
+          [ -n "$BITIS" ] && ARGS="$ARGS --bitis $BITIS"
+          [ "$ZORLA" != "true" ] && ARGS="$ARGS --atla-guncelse"
+          python haber_topla.py $ARGS
       - name: Arsivle ve kaydet
         run: |
-          mkdir -p arsiv
-          cp haberler.json "arsiv/haberler_$(date +%Y%m%d).json"
+          python - <<'PY'
+          import json, shutil, pathlib
+          d = json.load(open("haberler.json", encoding="utf-8"))
+          pathlib.Path("arsiv").mkdir(exist_ok=True)
+          shutil.copy("haberler.json", "arsiv/haberler_%s.json" % d["hafta_bitis"].replace("-", ""))
+          PY
           git config user.name "haber-bot"
           git config user.email "haber-bot@users.noreply.github.com"
           git add haberler.json arsiv
-          git commit -m "Haftalik haber verisi" || echo "degisiklik yok"
+          git commit -m "Haftalik haber verisi" || { echo "degisiklik yok"; exit 0; }
           for i in 1 2 3 4 5; do
             git pull --rebase -X theirs origin main && git push origin main && exit 0
             sleep 5
           done
           exit 1
+      - name: Hata olursa issue ac
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "Haftalik haber toplama BASARISIZ ($(date -u +%Y-%m-%d))" \
+            --body "Koşu hata verdi: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID . Rapor görevi bayat veri kullanmamalı; workflow'u elle tetikleyin."

@@ -171,12 +171,28 @@ def ayir(haberler, bas, bit):
         else: hafta_disi += 1
     return haftalik, tarihsiz, hafta_disi
 
+def taze_mi(yol, bit):
+    """Çıktı dosyası bu hafta için zaten üretilmiş ve hafta bitişinden sonra mı çalışmış?"""
+    try:
+        d = json.loads(Path(yol).read_text(encoding="utf-8"))
+        uz = datetime.fromisoformat(d["uretim_zamani"]).date()
+        return (d.get("hafta_bitis") == bit.isoformat() and d.get("hafta_dogrulandi", True) is True  # eski dosyada alan yok: tarih kontrolüne güven
+                and uz >= bit and d.get("ozet", {}).get("toplam_il") == 81)
+    except Exception:
+        return False
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("--bitis"); ap.add_argument("--cikti", default="haberler.json")
+    ap.add_argument("--atla-guncelse", action="store_true", help="Çıktı bu hafta için zaten doğruysa hiçbir şey yapma")
     a = ap.parse_args(); bas, bit = hafta_araligi(a.bitis)
+    if a.atla_guncelse and taze_mi(a.cikti, bit):
+        print(f"Güncel: {a.cikti} zaten {bas} - {bit} haftası için doğru, atlandı"); return
     print(f"Hafta: {bas} - {bit}")
     sonuc = {"hafta_baslangic": bas.isoformat(), "hafta_bitis": bit.isoformat(),
              "uretim_zamani": datetime.now(TR).isoformat(timespec="seconds"),
+             "uretim_zamani_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+             "beklenen_hafta_bitis": hafta_araligi(None)[1].isoformat(),
+             "hafta_dogrulandi": (bit == hafta_araligi(None)[1] and datetime.now(TR).date() >= bit),
              "not": "Yalnızca tarihi doğrulanan haberler 'haberler' listesindedir; tarihi bulunamayanlar 'tarihsiz'dedir ve doğrulanmadan kullanılmamalıdır.",
              "ulusal": {}, "iller": {}, "ozet": {}}
     for kaynak, url in {**ULUSAL_RSS, **ULUSLARARASI_RSS}.items():
